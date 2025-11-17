@@ -9,6 +9,10 @@ import matplotlib.pyplot as plt
 from textblob import TextBlob
 from wordcloud import WordCloud
 from datetime import datetime
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from imblearn.over_sampling import SMOTE
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -81,13 +85,35 @@ def generate_wordcloud_data(df, sentiment_filter=None):
         return wordcloud
     return None
 
+def predict_sentiment(text):
+    try:
+        blob = TextBlob(str(text))
+        polarity = blob.sentiment.polarity
+        subjectivity = blob.sentiment.subjectivity
+        
+        if polarity > 0.1:
+            sentiment = 'Positive'
+        elif polarity < -0.1:
+            sentiment = 'Negative'
+        else:
+            sentiment = 'Neutral'
+            
+        return sentiment, polarity, subjectivity
+    except:
+        return 'Neutral', 0, 0
+
 st.sidebar.title("🍔 Navigation")
 page = st.sidebar.radio("Go to", [
     "📊 Overview",
     "🔍 Data Exploration", 
     "💭 Sentiment Analysis",
     "📈 Trends & Patterns",
-    "📝 Sample Reviews"
+    "📝 Sample Reviews",
+    "🤖 ML Performance",
+    "🔧 Data Processing",
+    "🔮 Sentiment Predictor",
+    "🛍️ Product Analysis",
+    "📊 Period Comparison"
 ])
 
 df = load_data()
@@ -108,6 +134,7 @@ if page == "📊 Overview":
     - Identify correlations between ratings and helpfulness
     - Discover temporal trends in review sentiment
     - Provide interactive data exploration tools
+    - Enable real-time sentiment prediction
     """)
     
     col1, col2, col3, col4 = st.columns(4)
@@ -157,6 +184,28 @@ if page == "📊 Overview":
         st.info("**4. Analysis**\n\nPatterns & trends")
     with pipeline_cols[4]:
         st.info("**5. Visualization**\n\nInteractive charts")
+    
+    st.markdown("---")
+    
+    st.subheader("📥 Download Data")
+    col1, col2 = st.columns(2)
+    with col1:
+        csv = df.to_csv(index=False).encode('utf-8')
+        st.download_button(
+            label="📥 Download Raw Dataset (CSV)",
+            data=csv,
+            file_name="amazon_reviews_raw.csv",
+            mime="text/csv"
+        )
+    with col2:
+        if 'Sentiment' in df_with_sentiment.columns:
+            csv_sentiment = df_with_sentiment.to_csv(index=False).encode('utf-8')
+            st.download_button(
+                label="📥 Download with Sentiment Analysis (CSV)",
+                data=csv_sentiment,
+                file_name="amazon_reviews_sentiment.csv",
+                mime="text/csv"
+            )
 
 elif page == "🔍 Data Exploration":
     st.title("🔍 Data Exploration")
@@ -437,8 +486,12 @@ elif page == "📈 Trends & Patterns":
         st.plotly_chart(fig, use_container_width=True)
 
 elif page == "📝 Sample Reviews":
-    st.title("📝 Sample Reviews Browser")
+    st.title("📝 Advanced Reviews Browser")
     st.markdown("---")
+    
+    st.subheader("🔍 Search and Filter")
+    
+    search_term = st.text_input("🔎 Search in review text (case-insensitive)", "")
     
     col1, col2, col3 = st.columns(3)
     
@@ -469,36 +522,634 @@ elif page == "📝 Sample Reviews":
     if sentiment_filter and 'Sentiment' in df_with_sentiment.columns:
         filtered_df = filtered_df[filtered_df['Sentiment'].isin(sentiment_filter)]
     
-    st.markdown(f"**Showing {len(filtered_df):,} reviews**")
+    if search_term:
+        filtered_df = filtered_df[filtered_df['Text'].str.contains(search_term, case=False, na=False)]
     
-    num_display = st.slider("Number of reviews to display", 
-                           min_value=5, 
-                           max_value=50, 
-                           value=10)
+    st.markdown(f"**Found {len(filtered_df):,} matching reviews**")
     
-    sample_reviews = filtered_df.sample(n=min(num_display, len(filtered_df)))
+    col1, col2 = st.columns(2)
+    with col1:
+        num_display = st.slider("Number of reviews to display", 
+                               min_value=5, 
+                               max_value=50, 
+                               value=10)
     
-    for idx, row in sample_reviews.iterrows():
-        with st.expander(f"⭐ {row['Score']} - {row['Summary'][:100]}..."):
-            col1, col2 = st.columns([3, 1])
+    with col2:
+        if len(filtered_df) > 0:
+            csv_filtered = filtered_df.to_csv(index=False).encode('utf-8')
+            st.download_button(
+                label=f"📥 Download Filtered Reviews ({len(filtered_df):,} rows)",
+                data=csv_filtered,
+                file_name="filtered_reviews.csv",
+                mime="text/csv"
+            )
+    
+    if len(filtered_df) > 0:
+        sample_reviews = filtered_df.sample(n=min(num_display, len(filtered_df)))
+        
+        for idx, row in sample_reviews.iterrows():
+            with st.expander(f"⭐ {row['Score']} - {row['Summary'][:100]}..."):
+                col1, col2 = st.columns([3, 1])
+                
+                with col1:
+                    st.markdown(f"**Review:** {row['Text'][:500]}...")
+                    st.markdown(f"**Product ID:** {row['ProductId']}")
+                    st.markdown(f"**Date:** {row['Date'].strftime('%Y-%m-%d')}")
+                
+                with col2:
+                    if 'Sentiment' in row and pd.notna(row['Sentiment']):
+                        sentiment_color = {
+                            'Positive': '🟢',
+                            'Neutral': '🟡', 
+                            'Negative': '🔴'
+                        }
+                        st.markdown(f"**Sentiment:** {sentiment_color.get(row['Sentiment'], '')} {row['Sentiment']}")
+                        if pd.notna(row['Polarity']):
+                            st.markdown(f"**Polarity:** {row['Polarity']:.3f}")
+                    
+                    st.markdown(f"**Helpful:** {row['HelpfulnessNumerator']}/{row['HelpfulnessDenominator']}")
+    else:
+        st.warning("No reviews match your filters. Try adjusting the search criteria.")
+
+elif page == "🤖 ML Performance":
+    st.title("🤖 Machine Learning Model Performance")
+    st.markdown("---")
+    
+    st.markdown("""
+    This section demonstrates the classification performance of sentiment analysis based on review scores.
+    We treat scores 1-2 as Negative, 3 as Neutral, and 4-5 as Positive.
+    """)
+    
+    df_ml = df_with_sentiment[df_with_sentiment['Sentiment'].isin(['Positive', 'Neutral', 'Negative'])].copy()
+    
+    df_ml['ScoreCategory'] = df_ml['Score'].apply(
+        lambda x: 'Negative' if x <= 2 else ('Neutral' if x == 3 else 'Positive')
+    )
+    
+    df_ml_sample = df_ml.head(5000)
+    
+    tab1, tab2, tab3 = st.tabs(["📊 Classification Metrics", "🎯 Confusion Matrix", "📈 Performance Analysis"])
+    
+    with tab1:
+        st.subheader("Classification Report")
+        
+        y_true = df_ml_sample['ScoreCategory']
+        y_pred = df_ml_sample['Sentiment']
+        
+        report_dict = classification_report(y_true, y_pred, output_dict=True, zero_division=0)
+        report_df = pd.DataFrame(report_dict).transpose()
+        
+        st.dataframe(report_df.style.format("{:.3f}"), use_container_width=True)
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            accuracy = accuracy_score(y_true, y_pred)
+            st.metric("Overall Accuracy", f"{accuracy:.2%}")
+        with col2:
+            st.metric("Macro Avg F1-Score", f"{report_dict['macro avg']['f1-score']:.3f}")
+        with col3:
+            st.metric("Weighted Avg F1-Score", f"{report_dict['weighted avg']['f1-score']:.3f}")
+    
+    with tab2:
+        st.subheader("Confusion Matrix")
+        
+        cm = confusion_matrix(y_true, y_pred, labels=['Negative', 'Neutral', 'Positive'])
+        
+        fig = px.imshow(cm,
+                       labels=dict(x="Predicted", y="Actual", color="Count"),
+                       x=['Negative', 'Neutral', 'Positive'],
+                       y=['Negative', 'Neutral', 'Positive'],
+                       text_auto=True,
+                       color_continuous_scale='Blues',
+                       aspect='auto')
+        fig.update_layout(height=500)
+        st.plotly_chart(fig, use_container_width=True)
+        
+        st.markdown("""
+        **Interpretation:**
+        - Diagonal values show correct predictions
+        - Off-diagonal values show misclassifications
+        - Darker colors indicate higher counts
+        """)
+    
+    with tab3:
+        st.subheader("Performance by Class")
+        
+        class_metrics = pd.DataFrame({
+            'Class': ['Negative', 'Neutral', 'Positive'],
+            'Precision': [report_dict['Negative']['precision'], 
+                         report_dict['Neutral']['precision'],
+                         report_dict['Positive']['precision']],
+            'Recall': [report_dict['Negative']['recall'],
+                      report_dict['Neutral']['recall'],
+                      report_dict['Positive']['recall']],
+            'F1-Score': [report_dict['Negative']['f1-score'],
+                        report_dict['Neutral']['f1-score'],
+                        report_dict['Positive']['f1-score']]
+        })
+        
+        fig = go.Figure()
+        fig.add_trace(go.Bar(name='Precision', x=class_metrics['Class'], y=class_metrics['Precision']))
+        fig.add_trace(go.Bar(name='Recall', x=class_metrics['Class'], y=class_metrics['Recall']))
+        fig.add_trace(go.Bar(name='F1-Score', x=class_metrics['Class'], y=class_metrics['F1-Score']))
+        
+        fig.update_layout(barmode='group', height=400,
+                         yaxis_title="Score",
+                         xaxis_title="Sentiment Class")
+        st.plotly_chart(fig, use_container_width=True)
+
+elif page == "🔧 Data Processing":
+    st.title("🔧 Data Preprocessing & SMOTE")
+    st.markdown("---")
+    
+    st.markdown("""
+    This section demonstrates the data preprocessing pipeline and class balancing using SMOTE 
+    (Synthetic Minority Over-sampling Technique).
+    """)
+    
+    tab1, tab2, tab3 = st.tabs(["📊 Class Distribution", "⚖️ SMOTE Balancing", "🔄 Before & After"])
+    
+    with tab1:
+        st.subheader("Original Class Distribution")
+        
+        df_ml = df_with_sentiment[df_with_sentiment['Sentiment'].isin(['Positive', 'Neutral', 'Negative'])].copy()
+        class_dist = df_ml['Sentiment'].value_counts()
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            fig = px.pie(values=class_dist.values, 
+                        names=class_dist.index,
+                        color=class_dist.index,
+                        color_discrete_map={'Positive': '#00CC96', 
+                                          'Neutral': '#FFA15A',
+                                          'Negative': '#EF553B'})
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            fig = px.bar(x=class_dist.index, y=class_dist.values,
+                        labels={'x': 'Sentiment', 'y': 'Count'},
+                        color=class_dist.values,
+                        color_continuous_scale='Viridis')
+            fig.update_layout(height=400, showlegend=False)
+            st.plotly_chart(fig, use_container_width=True)
+        
+        st.dataframe(pd.DataFrame({
+            'Class': class_dist.index,
+            'Count': class_dist.values,
+            'Percentage': (class_dist.values / class_dist.values.sum() * 100).round(2)
+        }), use_container_width=True)
+    
+    with tab2:
+        st.subheader("SMOTE - Balanced Class Distribution")
+        
+        st.markdown("""
+        SMOTE creates synthetic samples for minority classes to balance the dataset.
+        This helps machine learning models perform better on imbalanced data.
+        """)
+        
+        df_smote_sample = df_ml.sample(n=min(5000, len(df_ml)), random_state=42)
+        df_smote_sample = df_smote_sample[['Score', 'HelpfulnessNumerator', 'HelpfulnessDenominator', 'Polarity', 'Subjectivity', 'Sentiment']].dropna()
+        
+        X = df_smote_sample[['Score', 'HelpfulnessNumerator', 'HelpfulnessDenominator', 'Polarity', 'Subjectivity']]
+        y = df_smote_sample['Sentiment']
+        
+        from sklearn.preprocessing import LabelEncoder
+        le = LabelEncoder()
+        y_encoded = le.fit_transform(y)
+        
+        smote = SMOTE(random_state=42)
+        X_resampled, y_resampled = smote.fit_resample(X, y_encoded)
+        
+        y_resampled_labels = le.inverse_transform(y_resampled)
+        resampled_dist = pd.Series(y_resampled_labels).value_counts()
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            fig = px.pie(values=resampled_dist.values, 
+                        names=resampled_dist.index,
+                        color=resampled_dist.index,
+                        color_discrete_map={'Positive': '#00CC96', 
+                                          'Neutral': '#FFA15A',
+                                          'Negative': '#EF553B'})
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            fig = px.bar(x=resampled_dist.index, y=resampled_dist.values,
+                        labels={'x': 'Sentiment', 'y': 'Count'},
+                        color=resampled_dist.values,
+                        color_continuous_scale='Greens')
+            fig.update_layout(height=400, showlegend=False)
+            st.plotly_chart(fig, use_container_width=True)
+    
+    with tab3:
+        st.subheader("Before and After Comparison")
+        
+        comparison_df = pd.DataFrame({
+            'Class': ['Negative', 'Neutral', 'Positive'],
+            'Before SMOTE': [class_dist.get('Negative', 0), 
+                           class_dist.get('Neutral', 0),
+                           class_dist.get('Positive', 0)],
+            'After SMOTE': [resampled_dist.get('Negative', 0),
+                          resampled_dist.get('Neutral', 0),
+                          resampled_dist.get('Positive', 0)]
+        })
+        
+        fig = go.Figure()
+        fig.add_trace(go.Bar(name='Before SMOTE', x=comparison_df['Class'], y=comparison_df['Before SMOTE']))
+        fig.add_trace(go.Bar(name='After SMOTE', x=comparison_df['Class'], y=comparison_df['After SMOTE']))
+        
+        fig.update_layout(barmode='group', height=400,
+                         yaxis_title="Sample Count",
+                         xaxis_title="Sentiment Class")
+        st.plotly_chart(fig, use_container_width=True)
+        
+        st.dataframe(comparison_df, use_container_width=True)
+
+elif page == "🔮 Sentiment Predictor":
+    st.title("🔮 Real-Time Sentiment Predictor")
+    st.markdown("---")
+    
+    st.markdown("""
+    ### Try the Sentiment Analyzer!
+    Enter any review text below to get instant sentiment analysis using TextBlob.
+    """)
+    
+    user_input = st.text_area("Enter your review text:", 
+                             height=150,
+                             placeholder="Type or paste a product review here...")
+    
+    if st.button("🔍 Analyze Sentiment", type="primary"):
+        if user_input.strip():
+            sentiment, polarity, subjectivity = predict_sentiment(user_input)
+            
+            col1, col2, col3 = st.columns(3)
             
             with col1:
-                st.markdown(f"**Review:** {row['Text'][:500]}...")
-                st.markdown(f"**Product ID:** {row['ProductId']}")
-                st.markdown(f"**Date:** {row['Date'].strftime('%Y-%m-%d')}")
+                sentiment_colors = {
+                    'Positive': '🟢',
+                    'Neutral': '🟡',
+                    'Negative': '🔴'
+                }
+                st.metric("Sentiment", f"{sentiment_colors[sentiment]} {sentiment}")
             
             with col2:
-                if 'Sentiment' in row and pd.notna(row['Sentiment']):
-                    sentiment_color = {
-                        'Positive': '🟢',
-                        'Neutral': '🟡', 
-                        'Negative': '🔴'
+                st.metric("Polarity", f"{polarity:.3f}")
+                st.caption("Range: -1 (negative) to +1 (positive)")
+            
+            with col3:
+                st.metric("Subjectivity", f"{subjectivity:.3f}")
+                st.caption("Range: 0 (objective) to 1 (subjective)")
+            
+            st.markdown("---")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                fig = go.Figure(go.Indicator(
+                    mode = "gauge+number",
+                    value = polarity,
+                    domain = {'x': [0, 1], 'y': [0, 1]},
+                    title = {'text': "Polarity Score"},
+                    gauge = {
+                        'axis': {'range': [-1, 1]},
+                        'bar': {'color': "darkblue"},
+                        'steps' : [
+                            {'range': [-1, -0.1], 'color': "#EF553B"},
+                            {'range': [-0.1, 0.1], 'color': "#FFA15A"},
+                            {'range': [0.1, 1], 'color': "#00CC96"}
+                        ],
+                        'threshold': {
+                            'line': {'color': "red", 'width': 4},
+                            'thickness': 0.75,
+                            'value': polarity
+                        }
                     }
-                    st.markdown(f"**Sentiment:** {sentiment_color.get(row['Sentiment'], '')} {row['Sentiment']}")
-                    if pd.notna(row['Polarity']):
-                        st.markdown(f"**Polarity:** {row['Polarity']:.3f}")
-                
-                st.markdown(f"**Helpful:** {row['HelpfulnessNumerator']}/{row['HelpfulnessDenominator']}")
+                ))
+                fig.update_layout(height=300)
+                st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                fig = go.Figure(go.Indicator(
+                    mode = "gauge+number",
+                    value = subjectivity,
+                    domain = {'x': [0, 1], 'y': [0, 1]},
+                    title = {'text': "Subjectivity Score"},
+                    gauge = {
+                        'axis': {'range': [0, 1]},
+                        'bar': {'color': "purple"},
+                        'steps' : [
+                            {'range': [0, 0.5], 'color': "lightblue"},
+                            {'range': [0.5, 1], 'color': "lightcoral"}
+                        ]
+                    }
+                ))
+                fig.update_layout(height=300)
+                st.plotly_chart(fig, use_container_width=True)
+            
+            st.success("✅ Analysis complete!")
+        else:
+            st.warning("Please enter some text to analyze.")
+    
+    st.markdown("---")
+    st.subheader("📝 Example Reviews")
+    
+    examples = [
+        "This product is absolutely amazing! Best purchase I've ever made.",
+        "It's okay, nothing special. Does what it's supposed to do.",
+        "Terrible quality. Broke after one use. Very disappointed.",
+        "Great value for money. Would definitely recommend to friends.",
+    ]
+    
+    for i, example in enumerate(examples):
+        if st.button(f"Try Example {i+1}", key=f"ex_{i}"):
+            sentiment, polarity, subjectivity = predict_sentiment(example)
+            st.info(f"**Text:** {example}")
+            st.write(f"**Result:** {sentiment} (Polarity: {polarity:.3f}, Subjectivity: {subjectivity:.3f})")
+
+elif page == "🛍️ Product Analysis":
+    st.title("🛍️ Detailed Product Analysis")
+    st.markdown("---")
+    
+    tab1, tab2, tab3 = st.tabs(["🏆 Top Products", "📉 Bottom Products", "🔍 Product Details"])
+    
+    product_stats = df.groupby('ProductId').agg({
+        'Score': ['mean', 'count', 'std'],
+        'HelpfulnessNumerator': 'sum',
+        'Text': lambda x: x.str.len().mean()
+    }).reset_index()
+    product_stats.columns = ['ProductId', 'AvgScore', 'ReviewCount', 'ScoreStd', 'TotalHelpfulness', 'AvgReviewLength']
+    product_stats = product_stats[product_stats['ReviewCount'] >= 5]
+    
+    with tab1:
+        st.subheader("🏆 Top Performing Products")
+        
+        min_reviews_top = st.slider("Minimum reviews for top products", 5, 100, 10, key="top_slider")
+        
+        top_products_filtered = product_stats[product_stats['ReviewCount'] >= min_reviews_top]
+        top_products = top_products_filtered.nlargest(20, 'AvgScore')
+        
+        fig = px.scatter(top_products, x='ReviewCount', y='AvgScore',
+                        size='TotalHelpfulness',
+                        hover_data=['ProductId', 'ScoreStd'],
+                        color='AvgScore',
+                        color_continuous_scale='Greens',
+                        labels={'AvgScore': 'Average Score', 'ReviewCount': 'Number of Reviews'})
+        fig.update_layout(height=500)
+        st.plotly_chart(fig, use_container_width=True)
+        
+        st.dataframe(top_products.sort_values('AvgScore', ascending=False), use_container_width=True)
+        
+        csv = top_products.to_csv(index=False).encode('utf-8')
+        st.download_button(
+            label="📥 Download Top Products (CSV)",
+            data=csv,
+            file_name="top_products.csv",
+            mime="text/csv"
+        )
+    
+    with tab2:
+        st.subheader("📉 Bottom Performing Products")
+        
+        min_reviews_bottom = st.slider("Minimum reviews for bottom products", 5, 100, 10, key="bottom_slider")
+        
+        bottom_products_filtered = product_stats[product_stats['ReviewCount'] >= min_reviews_bottom]
+        bottom_products = bottom_products_filtered.nsmallest(20, 'AvgScore')
+        
+        fig = px.scatter(bottom_products, x='ReviewCount', y='AvgScore',
+                        size='TotalHelpfulness',
+                        hover_data=['ProductId', 'ScoreStd'],
+                        color='AvgScore',
+                        color_continuous_scale='Reds',
+                        labels={'AvgScore': 'Average Score', 'ReviewCount': 'Number of Reviews'})
+        fig.update_layout(height=500)
+        st.plotly_chart(fig, use_container_width=True)
+        
+        st.dataframe(bottom_products.sort_values('AvgScore'), use_container_width=True)
+        
+        csv = bottom_products.to_csv(index=False).encode('utf-8')
+        st.download_button(
+            label="📥 Download Bottom Products (CSV)",
+            data=csv,
+            file_name="bottom_products.csv",
+            mime="text/csv"
+        )
+    
+    with tab3:
+        st.subheader("🔍 Individual Product Deep Dive")
+        
+        product_id = st.selectbox("Select Product ID", 
+                                 options=product_stats.nlargest(100, 'ReviewCount')['ProductId'].tolist())
+        
+        if product_id:
+            product_reviews = df[df['ProductId'] == product_id]
+            
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.metric("Average Score", f"{product_reviews['Score'].mean():.2f}")
+            with col2:
+                st.metric("Total Reviews", f"{len(product_reviews)}")
+            with col3:
+                st.metric("Score Std Dev", f"{product_reviews['Score'].std():.2f}")
+            with col4:
+                st.metric("Total Helpfulness", f"{product_reviews['HelpfulnessNumerator'].sum()}")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                score_dist = product_reviews['Score'].value_counts().sort_index()
+                fig = px.bar(x=score_dist.index, y=score_dist.values,
+                            labels={'x': 'Score', 'y': 'Count'},
+                            title="Score Distribution")
+                st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                reviews_over_time = product_reviews.groupby('YearMonth').size().reset_index(name='Count')
+                fig = px.line(reviews_over_time, x='YearMonth', y='Count',
+                             title="Reviews Over Time",
+                             markers=True)
+                st.plotly_chart(fig, use_container_width=True)
+            
+            st.subheader("Sample Reviews for this Product")
+            sample_product_reviews = product_reviews.sample(n=min(5, len(product_reviews)))
+            
+            for _, row in sample_product_reviews.iterrows():
+                with st.expander(f"⭐ {row['Score']} - {row['Summary'][:80]}..."):
+                    st.write(f"**Date:** {row['Date'].strftime('%Y-%m-%d')}")
+                    st.write(f"**Review:** {row['Text']}")
+                    st.write(f"**Helpful:** {row['HelpfulnessNumerator']}/{row['HelpfulnessDenominator']}")
+
+elif page == "📊 Period Comparison":
+    st.title("📊 Time Period Comparison")
+    st.markdown("---")
+    
+    st.markdown("""
+    Compare review patterns, sentiment, and ratings across different time periods.
+    """)
+    
+    years = sorted(df['Year'].unique())
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        period1 = st.multiselect("Select Period 1 (Years)", 
+                                years,
+                                default=[years[0]] if len(years) > 0 else [])
+    
+    with col2:
+        period2 = st.multiselect("Select Period 2 (Years)", 
+                                years,
+                                default=[years[-1]] if len(years) > 0 else [])
+    
+    if period1 and period2:
+        df_period1 = df[df['Year'].isin(period1)]
+        df_period2 = df[df['Year'].isin(period2)]
+        
+        tab1, tab2, tab3 = st.tabs(["📊 Overview Comparison", "💭 Sentiment Comparison", "📈 Detailed Metrics"])
+        
+        with tab1:
+            st.subheader("Key Metrics Comparison")
+            
+            metrics_comparison = pd.DataFrame({
+                'Metric': ['Total Reviews', 'Average Score', 'Unique Products', 'Avg Helpfulness'],
+                'Period 1': [
+                    len(df_period1),
+                    df_period1['Score'].mean(),
+                    df_period1['ProductId'].nunique(),
+                    df_period1['HelpfulnessNumerator'].mean()
+                ],
+                'Period 2': [
+                    len(df_period2),
+                    df_period2['Score'].mean(),
+                    df_period2['ProductId'].nunique(),
+                    df_period2['HelpfulnessNumerator'].mean()
+                ]
+            })
+            
+            st.dataframe(metrics_comparison.style.format({'Period 1': '{:.2f}', 'Period 2': '{:.2f}'}), 
+                        use_container_width=True)
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                score_dist1 = df_period1['Score'].value_counts().sort_index()
+                fig = px.bar(x=score_dist1.index, y=score_dist1.values,
+                            labels={'x': 'Score', 'y': 'Count'},
+                            title=f"Period 1: Score Distribution ({', '.join(map(str, period1))})")
+                st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                score_dist2 = df_period2['Score'].value_counts().sort_index()
+                fig = px.bar(x=score_dist2.index, y=score_dist2.values,
+                            labels={'x': 'Score', 'y': 'Count'},
+                            title=f"Period 2: Score Distribution ({', '.join(map(str, period2))})")
+                st.plotly_chart(fig, use_container_width=True)
+        
+        with tab2:
+            st.subheader("Sentiment Comparison")
+            
+            df_p1_sent = df_with_sentiment[df_with_sentiment['Year'].isin(period1)]
+            df_p2_sent = df_with_sentiment[df_with_sentiment['Year'].isin(period2)]
+            
+            sent1 = df_p1_sent['Sentiment'].value_counts()
+            sent2 = df_p2_sent['Sentiment'].value_counts()
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                fig = px.pie(values=sent1.values, names=sent1.index,
+                            title=f"Period 1 Sentiment ({', '.join(map(str, period1))})",
+                            color=sent1.index,
+                            color_discrete_map={'Positive': '#00CC96', 
+                                              'Neutral': '#FFA15A',
+                                              'Negative': '#EF553B'})
+                st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                fig = px.pie(values=sent2.values, names=sent2.index,
+                            title=f"Period 2 Sentiment ({', '.join(map(str, period2))})",
+                            color=sent2.index,
+                            color_discrete_map={'Positive': '#00CC96', 
+                                              'Neutral': '#FFA15A',
+                                              'Negative': '#EF553B'})
+                st.plotly_chart(fig, use_container_width=True)
+            
+            sentiment_comparison = pd.DataFrame({
+                'Sentiment': ['Positive', 'Neutral', 'Negative'],
+                'Period 1 %': [
+                    sent1.get('Positive', 0) / len(df_p1_sent) * 100,
+                    sent1.get('Neutral', 0) / len(df_p1_sent) * 100,
+                    sent1.get('Negative', 0) / len(df_p1_sent) * 100
+                ],
+                'Period 2 %': [
+                    sent2.get('Positive', 0) / len(df_p2_sent) * 100,
+                    sent2.get('Neutral', 0) / len(df_p2_sent) * 100,
+                    sent2.get('Negative', 0) / len(df_p2_sent) * 100
+                ]
+            })
+            
+            st.dataframe(sentiment_comparison.style.format({'Period 1 %': '{:.2f}', 'Period 2 %': '{:.2f}'}),
+                        use_container_width=True)
+        
+        with tab3:
+            st.subheader("Detailed Statistical Comparison")
+            
+            comparison_df = pd.DataFrame({
+                'Metric': [
+                    'Mean Score',
+                    'Median Score',
+                    'Std Dev Score',
+                    'Mean Polarity',
+                    'Mean Subjectivity',
+                    'Mean Helpfulness Numerator',
+                    'Mean Review Length (chars)'
+                ],
+                'Period 1': [
+                    df_period1['Score'].mean(),
+                    df_period1['Score'].median(),
+                    df_period1['Score'].std(),
+                    df_p1_sent['Polarity'].mean(),
+                    df_p1_sent['Subjectivity'].mean(),
+                    df_period1['HelpfulnessNumerator'].mean(),
+                    df_period1['Text'].str.len().mean()
+                ],
+                'Period 2': [
+                    df_period2['Score'].mean(),
+                    df_period2['Score'].median(),
+                    df_period2['Score'].std(),
+                    df_p2_sent['Polarity'].mean(),
+                    df_p2_sent['Subjectivity'].mean(),
+                    df_period2['HelpfulnessNumerator'].mean(),
+                    df_period2['Text'].str.len().mean()
+                ]
+            })
+            
+            comparison_df['Difference'] = comparison_df['Period 2'] - comparison_df['Period 1']
+            comparison_df['% Change'] = (comparison_df['Difference'] / comparison_df['Period 1'] * 100)
+            
+            st.dataframe(comparison_df.style.format({
+                'Period 1': '{:.3f}',
+                'Period 2': '{:.3f}',
+                'Difference': '{:.3f}',
+                '% Change': '{:.2f}%'
+            }), use_container_width=True)
+            
+            fig = go.Figure()
+            fig.add_trace(go.Bar(name=f'Period 1 ({", ".join(map(str, period1))})',
+                                x=comparison_df['Metric'][:5],
+                                y=comparison_df['Period 1'][:5]))
+            fig.add_trace(go.Bar(name=f'Period 2 ({", ".join(map(str, period2))})',
+                                x=comparison_df['Metric'][:5],
+                                y=comparison_df['Period 2'][:5]))
+            
+            fig.update_layout(barmode='group', height=400,
+                             title="Key Metrics Comparison")
+            st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("Please select years for both periods to see the comparison.")
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("""
@@ -508,5 +1159,12 @@ to uncover sentiment patterns and trends.
 
 **Dataset:** 568K+ reviews  
 **Time Range:** 2000-2012  
-**Features:** Ratings, text, helpfulness
+**Features:** Ratings, text, helpfulness, sentiment
+
+**New Features:**
+- 🔮 Real-time sentiment prediction
+- 📥 Data export capabilities
+- 🛍️ Product-level analysis
+- 📊 Period comparisons
+- 🤖 ML performance metrics
 """)
