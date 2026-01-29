@@ -17,8 +17,8 @@ import warnings
 warnings.filterwarnings('ignore')
 
 st.set_page_config(
-    page_title="Amazon Food Reviews Sentiment Analysis",
-    page_icon="🍔",
+    page_title="Amazon Product Reviews Sentiment Analysis",
+    page_icon="",
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -102,7 +102,7 @@ def predict_sentiment(text):
     except:
         return 'Neutral', 0, 0
 
-st.sidebar.title("🍔 Navigation")
+st.sidebar.title("🛒 Navigation")
 page = st.sidebar.radio("Go to", [
     "📊 Overview",
     "🔍 Data Exploration", 
@@ -120,12 +120,12 @@ df = load_data()
 df_with_sentiment = perform_sentiment_analysis(df)
 
 if page == "📊 Overview":
-    st.title("🍔 Amazon Fine Food Reviews - Sentiment Analysis Dashboard")
+    st.title(" Amazon Product Reviews - Sentiment Analysis Dashboard")
     st.markdown("---")
     
     st.markdown("""
     ### 📋 Project Overview
-    This dashboard presents a comprehensive sentiment analysis of **Amazon Fine Food Reviews**. 
+    This dashboard presents a comprehensive sentiment analysis of **Amazon Product Reviews**. 
     The project analyzes customer reviews to uncover insights about product satisfaction, 
     sentiment trends, and review helpfulness.
     
@@ -1154,7 +1154,7 @@ elif page == "📊 Period Comparison":
 st.sidebar.markdown("---")
 st.sidebar.markdown("""
 ### 📖 About
-This dashboard analyzes **Amazon Fine Food Reviews** 
+This dashboard analyzes **Amazon Product Reviews** 
 to uncover sentiment patterns and trends.
 
 **Dataset:** 568K+ reviews  
